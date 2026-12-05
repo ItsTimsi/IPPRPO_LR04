@@ -392,6 +392,9 @@ Jenkins покажет предупреждение/ошибку архивир�
 | `mvn` не найден в Jenkins | Настройте Maven tool `maven3` или добавьте Maven в PATH службы Jenkins |
 | Ошибки JaCoCo `Unsupported class file major version` | Используйте JaCoCo 0.8.15+ (в проекте уже 0.8.15) или запускайте тесты на JDK 21 |
 | Локально только JRE, нет `javac` | Установите JDK 21 и задайте `JAVA_HOME` |
+| **Surefire Report** открывается пустым | В `maven-surefire-report-plugin` 3.6.1 отчёт по умолчанию пишется в `target/reports/surefire.html`. В `pom.xml` заданы `outputDirectory=${project.reporting.outputDirectory}` и `outputName=surefire-report`, поэтому файл находится в `target/site/surefire-report.html`. Проверьте, что этап **Generate Reports** выполнился |
+| `htmlpublisher.js: Cannot read properties of null (reading 'setAttribute')` | Скрипт HTML Publisher рассчитан на просмотр отчёта внутри iframe. При открытии HTML-файла напрямую `window.frameElement` равен `null`, ошибка в консоли безвредна; содержимое отчёта при этом отображается |
+| HTML-отчёт без стилей или пустой | Проверьте CSP (см. раздел «Отчёты в боковой панели Jenkins») и что вместе с HTML опубликованы каталоги `css/`, `js/`, `images/` |
 
 ## Соответствие требованиям методички
 

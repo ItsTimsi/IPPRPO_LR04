@@ -176,8 +176,7 @@ jobs:
           path: |
             target/surefire-reports/**
             target/failsafe-reports/**
-            target/site/surefire-report.html
-            target/site/jacoco/**
+            target/site/**
           if-no-files-found: warn
           retention-days: 7
 

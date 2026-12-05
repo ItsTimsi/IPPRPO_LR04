@@ -114,6 +114,16 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-report-plugin</artifactId>
                 <version>${surefire.version}</version>
+                <configuration>
+                    <!--
+                     В версии 3.6.1 отчёт по умолчанию пишется в
+                     target/reports/surefire.html. Возвращаем привычный путь
+                     target/site/surefire-report.html, на который рассчитаны
+                     Jenkinsfile, GitHub Actions и README.
+                    -->
+                    <outputDirectory>${project.reporting.outputDirectory}</outputDirectory>
+                    <outputName>surefire-report</outputName>
+                </configuration>
             </plugin>
         </plugins>
     </build>
