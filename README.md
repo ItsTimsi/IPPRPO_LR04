@@ -287,6 +287,12 @@ git push -u github main
 - шаг `Publish coverage summary` добавляет в Job Summary таблицу с покрытием
   строк и ветвей.
 
+Чтобы PR нельзя было слить без прохождения проверки, включите защиту ветки:
+**Settings → Branches → Add branch protection rule** для `main`, затем
+**Require status checks to pass before merging** и выберите check
+**Build, unit and integration tests**. После этого красный quality gate
+блокирует кнопку Merge.
+
 #### Демонстрация успешного сценария
 
 1. Убедитесь, что порог в `pom.xml` равен `0.60`.
@@ -294,7 +300,7 @@ git push -u github main
 
 ```bash
 git checkout -b feature/quality-gate-demo
-git push -u origin feature/quality-gate-demo
+git push -u github feature/quality-gate-demo
 ```
 
 3. Откройте PR в `main`.
