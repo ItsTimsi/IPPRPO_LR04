@@ -1,0 +1,367 @@
+# IPPRPO LR04 — Task Manager CI/CD
+
+Учебный проект для лабораторной работы № 4: базовый пример из методички
+(Spring Boot REST-приложение Task Manager), дополненный двумя индивидуальными
+заданиями варианта **14**.
+
+| Часть | Задание варианта 14 | Реализация |
+|---|---|---|
+| Часть 1 (Jenkins) | Анализ времени выполнения этапов Pipeline | `Jenkinsfile`: замер времени каждого stage, вывод сводки в лог и файлы `stage-timings.txt` / `stage-timings.csv` |
+| Часть 2 (GitHub Actions) | Автоматический контроль качества при создании Pull Request | `.github/workflows/ci.yml`: на событии `pull_request` выполняется `mvn jacoco:check`, результат виден в PR-checks и Job Summary |
+
+## Стек
+
+- Java 21
+- Spring Boot 3.5.16
+- Maven 3.10 (локально можно 3.9+)
+- JUnit 5, Mockito
+- Maven Surefire 3.6.1 и Failsafe 3.6.1
+- JaCoCo 0.8.15
+- Jenkins Declarative Pipeline
+- GitHub Actions (`windows-latest`)
+
+## Структура проекта
+
+```text
+IPPRPO_LR04/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                 # GitHub Actions Workflow
+├── Jenkinsfile                    # Jenkins Declarative Pipeline
+├── Dockerfile                     # необязательный Docker-образ
+├── pom.xml
+├── README.md
+└── src/
+    ├── main/
+    │   ├── java/by/edu/example/taskmanager/
+    │   │   ├── TaskManagerApplication.java
+    │   │   ├── dto/
+    │   │   ├── exception/
+    │   │   ├── model/
+    │   │   ├── service/TaskService.java
+    │   │   └── web/
+    │   └── resources/application.properties
+    └── test/
+        └── java/by/edu/example/taskmanager/
+            ├── service/TaskServiceTest.java      # 14 модульных тестов
+            └── web/TaskControllerIT.java          # 11 интеграционных тестов
+```
+
+## REST API
+
+| Метод | Путь | Назначение |
+|---|---|---|
+| GET | `/api/tasks` | Все задачи |
+| GET | `/api/tasks?priority=HIGH` | Фильтр по приоритету |
+| GET | `/api/tasks/{id}` | Задача по ID |
+| POST | `/api/tasks` | Создать задачу |
+| PATCH | `/api/tasks/{id}/status` | Изменить статус |
+| PATCH | `/api/tasks/{id}/priority` | Изменить приоритет |
+| DELETE | `/api/tasks/{id}` | Удалить задачу |
+
+Пример создания задачи:
+
+```bash
+curl -X POST http://localhost:8080/api/tasks \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Подготовить CI","description":"LR04","priority":"HIGH"}'
+```
+
+## Локальная проверка
+
+Требуется JDK 21 (именно JDK, а не только JRE).
+
+```bash
+mvn -B -ntp clean verify
+mvn -B -ntp jacoco:check
+```
+
+Ожидаемый результат:
+
+- модульные тесты: **14**;
+- интеграционные тесты: **11**;
+- всего: **25**, ошибок и падений нет;
+- покрытие строк около **92%**;
+- quality gate с порогом **60%** проходит: `All coverage checks have been met`.
+
+Запуск приложения:
+
+```bash
+java -jar target/task-manager-cicd-1.0.0.jar
+```
+
+Проверка:
+
+```bash
+curl http://localhost:8080/api/tasks
+```
+
+## Jenkins Pipeline
+
+### Что нужно подготовить в Jenkins
+
+1. Установленные плагины: **Pipeline**, **Git**, **JUnit**, **HTML Publisher**,
+   **Timestamper** (для `timestamps()`).
+2. Инструменты в **Manage Jenkins → Tools**:
+   - JDK 21 с именем `jdk21`;
+   - Maven с именем `maven3`.
+3. Windows-агент с меткой `windows-java21-agent` (или замените в `Jenkinsfile`
+   блок `agent { label 'windows-java21-agent' }` на `agent any`).
+4. Репозиторий с проектом, доступный Jenkins по Git.
+
+> Если в вашем Jenkins JDK-инструмент называется иначе (например, `jdk25`),
+> замените `jdk 'jdk21'` на фактическое имя. Проект всё равно компилируется
+> с `--release 21`, но для полного соответствия методичке лучше использовать JDK 21.
+
+### Создание задания
+
+1. **New Item → Pipeline**.
+2. Имя, например `Task-Manager-LR04-CI`.
+3. В разделе **Pipeline**:
+   - Definition: **Pipeline script from SCM**;
+   - SCM: **Git**;
+   - Repository URL: адрес GitHub-репозитория `IPPRPO_LR04`
+     (или локального bare-репозитория);
+   - Branch Specifier: `*/main` (или ваша рабочая ветка);
+   - Script Path: `Jenkinsfile`.
+4. Сохранить и запустить **Build Now**.
+
+Для приватного GitHub-репозитория предварительно добавьте Credentials
+и выберите их в настройках SCM.
+
+### Этапы Pipeline
+
+| Stage | Что делает |
+|---|---|
+| Checkout | Получает исходный код (`checkout scm`) |
+| Toolchain | Печатает версии Java, Maven, Git |
+| Build and Verify | `mvn -B -ntp clean verify` — сборка, 14 модульных и 11 интеграционных тестов |
+| Quality Gate (JaCoCo) | `mvn -B -ntp jacoco:check` — порог 60% строк |
+| Generate Reports | HTML-отчёты Surefire и JaCoCo |
+
+В блоке `post` публикуются результаты JUnit, архивируются отчёты и JAR,
+а также сохраняются файлы с временем этапов.
+
+### Индивидуальное задание № 14 (часть 1): время этапов
+
+В `Jenkinsfile` для каждого stage:
+
+1. перед выполнением записывается `start = System.currentTimeMillis()`;
+2. в `post { always { ... } }` вычисляется `duration`;
+3. после завершения Pipeline в лог выводится сводка:
+
+```text
+=== Stage timing summary ===
+Checkout: 1234 ms
+Toolchain: 2100 ms
+Build and Verify: 45000 ms
+Quality Gate (JaCoCo): 1500 ms
+Generate Reports: 8000 ms
+```
+
+4. сводка сохраняется в артефакты:
+
+- `stage-timings.txt` — человекочитаемый отчёт;
+- `stage-timings.csv` — таблица `stage,duration_ms` для анализа.
+
+Файлы доступны на странице сборки в разделе **Artifacts** даже при неуспешной
+сборке. По CSV удобно сравнивать несколько запусков и делать вывод о том,
+какой этап самый затратный.
+
+### Локальная отладка quality gate (задание части 2)
+
+Этап `Quality Gate (JaCoCo)` уже встроен в Jenkins Pipeline, чтобы второе
+индивидуальное задание можно было отладить локально до переноса в GitHub Actions.
+
+Проверка успешного сценария:
+
+```bash
+mvn -B -ntp jacoco:check
+```
+
+Проверка отрицательного сценария:
+
+1. В `pom.xml` временно замените порог:
+
+```xml
+<minimum>0.60</minimum>
+```
+
+на
+
+```xml
+<minimum>0.99</minimum>
+```
+
+2. Запустите:
+
+```bash
+mvn -B -ntp jacoco:check
+```
+
+Ожидаемое сообщение:
+
+```text
+Rule violated for bundle task-manager-cicd:
+lines covered ratio is 0.92, but expected minimum is 0.99
+BUILD FAILURE
+```
+
+3. Верните `<minimum>0.60</minimum>` и перезапустите Pipeline — снова успех.
+
+## GitHub Actions
+
+### Первый push в репозиторий
+
+В проекте уже настроен remote `origin` на локальный bare-репозиторий
+`file:///D:/repos/IPPRPO_LR04.git` — он используется для локальной отладки
+Jenkins Pipeline. Для GitHub добавьте отдельный remote `github`:
+
+```bash
+# первый коммит (если ещё не сделан)
+git add .
+git commit -m "LR04: Task Manager CI/CD (Jenkins + GitHub Actions)"
+git branch -M main
+
+# локальный bare-репозиторий для Jenkins
+git push origin main
+
+# GitHub
+git remote add github https://github.com/ItsTimsi/IPPRPO_LR04.git
+git push -u github main
+```
+
+Если имя GitHub-пользователя или репозитория отличается, замените URL
+на фактический.
+
+После push в GitHub:
+
+1. Откройте вкладку **Actions** репозитория.
+2. При необходимости разрешите Actions: **Settings → Actions → General**.
+3. Убедитесь, что запустился Workflow **Java Application CI**.
+
+### События запуска
+
+| Событие | Когда срабатывает |
+|---|---|
+| `push` | push в `main` или `feature/**` |
+| `pull_request` | создание/обновление PR в `main` |
+| `workflow_dispatch` | ручной запуск, есть флажок `run_docker` |
+
+### Что делает Workflow
+
+1. Получает код (`actions/checkout@v7`).
+2. Устанавливает JDK 21 Temurin и кеширует Maven (`actions/setup-java@v6`).
+3. Печатает версии инструментов.
+4. Выполняет `mvn -B -ntp clean verify`.
+5. **Только для Pull Request** выполняет `mvn -B -ntp jacoco:check`.
+6. Формирует HTML-отчёты Surefire и JaCoCo.
+7. Публикует сводку покрытия в Job Summary.
+8. Загружает артефакты:
+   - `test-reports-windows` — XML/HTML-отчёты и JaCoCo;
+   - `task-manager-jar` — исполняемый JAR.
+9. При ручном запуске с `run_docker=true` собирает Docker-образ и выполняет
+   smoke-test контейнера.
+
+### Индивидуальное задание № 14 (часть 2): quality gate для Pull Request
+
+В `.github/workflows/ci.yml` добавлен шаг:
+
+```yaml
+- name: Enforce JaCoCo quality gate (pull requests only)
+  if: github.event_name == 'pull_request'
+  shell: pwsh
+  run: mvn -B -ntp jacoco:check
+```
+
+Логика:
+
+- при создании или обновлении PR в `main` Workflow запускается автоматически;
+- после успешной сборки и тестов выполняется проверка покрытия;
+- если покрытие ниже 60% строк, шаг завершается ошибкой;
+- PR получает красный статус проверки и не может быть слит без исправления;
+- шаг `Publish coverage summary` добавляет в Job Summary таблицу с покрытием
+  строк и ветвей.
+
+#### Демонстрация успешного сценария
+
+1. Убедитесь, что порог в `pom.xml` равен `0.60`.
+2. Создайте ветку и PR:
+
+```bash
+git checkout -b feature/quality-gate-demo
+git push -u origin feature/quality-gate-demo
+```
+
+3. Откройте PR в `main`.
+4. Workflow **Java Application CI** должен завершиться успешно,
+   а в Summary появится покрытие около 92%.
+
+#### Демонстрация отрицательного сценария
+
+1. В `pom.xml` временно установите `<minimum>0.99</minimum>`.
+2. Закоммитьте и отправьте изменения в ветку PR.
+3. Workflow выполнит `jacoco:check` и завершится ошибкой:
+
+```text
+Rule violated for bundle task-manager-cicd:
+lines covered ratio is 0.92, but expected minimum is 0.99
+```
+
+4. PR-проверка станет красной.
+5. Верните `<minimum>0.60</minimum>`, сделайте commit и push — проверка снова
+   станет зелёной.
+
+## Контролируемые негативные сценарии
+
+### 1. Падение теста
+
+Временно измените ожидание в `TaskServiceTest`, например:
+
+```java
+assertEquals(TaskPriority.HIGH, created.priority());
+```
+
+вместо `NORMAL`. После push:
+
+- Jenkins: stage **Build and Verify** завершается ошибкой,
+  последующие stage пропускаются;
+- GitHub Actions: Job **Build, unit and integration tests** завершается ошибкой;
+- XML-отчёты и диагностические материалы всё равно публикуются благодаря
+  `post { always { ... } }` и `if: always()`.
+
+После демонстрации верните корректное ожидание.
+
+### 2. Нарушение quality gate
+
+Описано выше: порог `0.99` при фактическом покрытии `0.92`.
+
+### 3. Отсутствующий JAR
+
+Временно измените путь в `archiveArtifacts` (Jenkins) или в
+`Upload executable JAR` (GitHub Actions) на несуществующий файл.
+Jenkins покажет предупреждение/ошибку архивирования, а GitHub Actions
+с `if-no-files-found: error` завершит шаг ошибкой.
+
+## Возможные проблемы
+
+| Проблема | Решение |
+|---|---|
+| `No such tool named jdk21` | Создайте JDK 21 в Manage Jenkins → Tools или замените `jdk 'jdk21'` на фактическое имя |
+| Pipeline ждёт агента | Добавьте метку `windows-java21-agent` узлу или замените `agent` на `agent any` |
+| `checkout scm` не работает | Задание должно быть **Pipeline script from SCM**; для inline-скрипта используйте явный `git` step |
+| Нет доступа к приватному репозиторию | Добавьте Credentials в Jenkins и выберите их в SCM |
+| `mvn` не найден в Jenkins | Настройте Maven tool `maven3` или добавьте Maven в PATH службы Jenkins |
+| Ошибки JaCoCo `Unsupported class file major version` | Используйте JaCoCo 0.8.15+ (в проекте уже 0.8.15) или запускайте тесты на JDK 21 |
+| Локально только JRE, нет `javac` | Установите JDK 21 и задайте `JAVA_HOME` |
+
+## Соответствие требованиям методички
+
+- ✅ Базовый пример Task Manager из методички.
+- ✅ REST API, модульные и интеграционные тесты (25 тестов).
+- ✅ Jenkins Declarative Pipeline, Poll SCM, JUnit, JaCoCo HTML, архивирование JAR.
+- ✅ GitHub Actions Workflow с `push`, `pull_request`, `workflow_dispatch`.
+- ✅ JDK 21, кеширование Maven, артефакты GitHub Actions.
+- ✅ Индивидуальное задание части 1 (вариант 14): фиксация времени этапов.
+- ✅ Индивидуальное задание части 2 (вариант 14): quality gate для Pull Request.
+- ✅ Негативные сценарии: падение теста и нарушение покрытия.

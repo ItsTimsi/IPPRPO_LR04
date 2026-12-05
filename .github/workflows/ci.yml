@@ -1,0 +1,239 @@
+name: Java Application CI
+
+# --------------------------------------------------
+# События, запускающие Workflow
+# --------------------------------------------------
+on:
+  # Запуск при отправке изменений в указанные ветки.
+  push:
+    branches:
+      - main
+      - "feature/**"
+
+  # Запуск при создании или обновлении Pull Request
+  # с целевой веткой main.
+  pull_request:
+    branches:
+      - main
+
+  # Возможность ручного запуска из GitHub UI.
+  workflow_dispatch:
+    inputs:
+      run_docker:
+        description: 'Run optional Docker build and smoke test'
+        required: true
+        type: boolean
+        default: false
+
+# --------------------------------------------------
+# Минимальные права Workflow
+# --------------------------------------------------
+permissions:
+  contents: read
+
+# --------------------------------------------------
+# Управление параллельными запусками
+# --------------------------------------------------
+concurrency:
+  group: java-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ==================================================
+  # Основное задание: сборка и тестирование
+  # ==================================================
+  verify:
+    name: Build, unit and integration tests
+    runs-on: windows-latest
+
+    steps:
+      # ------------------------------------------------
+      # Шаг 1. Получение исходного кода
+      # ------------------------------------------------
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      # ------------------------------------------------
+      # Шаг 2. Установка JDK 21
+      # ------------------------------------------------
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # ------------------------------------------------
+      # Шаг 3. Проверка программного окружения
+      # ------------------------------------------------
+      - name: Show toolchain
+        shell: pwsh
+        run: |
+          java -version
+          mvn -version
+          git --version
+
+      # ------------------------------------------------
+      # Шаг 4. Сборка и выполнение тестов
+      # ------------------------------------------------
+      - name: Build and verify
+        shell: pwsh
+        run: mvn -B -ntp clean verify
+
+      # ------------------------------------------------
+      # Шаг 5. Индивидуальное задание № 14 (часть 2):
+      # автоматический контроль качества при создании Pull Request.
+      # Проверка выполняется только для событий pull_request.
+      # ------------------------------------------------
+      - name: Enforce JaCoCo quality gate (pull requests only)
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: mvn -B -ntp jacoco:check
+
+      # ------------------------------------------------
+      # Шаг 6. Формирование HTML-отчёта Surefire
+      # Выполняется и при неуспешной сборке.
+      # ------------------------------------------------
+      - name: Generate Surefire HTML report
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'target/surefire-reports') {
+            mvn -B -ntp surefire-report:report-only
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+          } else {
+            Write-Host 'Surefire reports are absent.'
+          }
+
+      # ------------------------------------------------
+      # Шаг 7. Формирование HTML-отчёта JaCoCo
+      # ------------------------------------------------
+      - name: Generate JaCoCo HTML report
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'target/jacoco.exec') {
+            mvn -B -ntp jacoco:report
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+          } else {
+            Write-Host 'JaCoCo execution data is absent.'
+          }
+
+      # ------------------------------------------------
+      # Шаг 8. Сводка покрытия в Job Summary.
+      # Для Pull Request это наглядный результат quality gate.
+      # ------------------------------------------------
+      - name: Publish coverage summary
+        if: always()
+        shell: pwsh
+        run: |
+          $report = 'target/site/jacoco/jacoco.xml'
+          if (-not (Test-Path $report)) {
+            "### JaCoCo coverage`n`nReport not found." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            exit 0
+          }
+
+          [xml]$xml = Get-Content $report
+
+          $line = $xml.report.counter | Where-Object { $_.type -eq 'LINE' }
+          $branch = $xml.report.counter | Where-Object { $_.type -eq 'BRANCH' }
+
+          $lineCovered = [int]$line.covered
+          $lineMissed = [int]$line.missed
+          $lineTotal = $lineCovered + $lineMissed
+          $linePercent = if ($lineTotal -gt 0) { [math]::Round(100.0 * $lineCovered / $lineTotal, 2) } else { 0 }
+
+          $branchCovered = [int]$branch.covered
+          $branchMissed = [int]$branch.missed
+          $branchTotal = $branchCovered + $branchMissed
+          $branchPercent = if ($branchTotal -gt 0) { [math]::Round(100.0 * $branchCovered / $branchTotal, 2) } else { 0 }
+
+          $summary = @"
+          ### JaCoCo coverage
+
+          | Metric | Covered | Total | Coverage |
+          |---|---|---|---|
+          | Lines | $lineCovered | $lineTotal | **$linePercent%** |
+          | Branches | $branchCovered | $branchTotal | **$branchPercent%** |
+
+          Quality gate threshold: **60% lines**.
+          "@
+
+          $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+      # ------------------------------------------------
+      # Шаг 9. Публикация тестовых и coverage-отчётов
+      # ------------------------------------------------
+      - name: Upload test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-windows
+          path: |
+            target/surefire-reports/**
+            target/failsafe-reports/**
+            target/site/surefire-report.html
+            target/site/jacoco/**
+          if-no-files-found: warn
+          retention-days: 7
+
+      # ------------------------------------------------
+      # Шаг 10. Публикация JAR
+      # Только при успешном выполнении Job.
+      # ------------------------------------------------
+      - name: Upload executable JAR
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: task-manager-jar
+          path: target/task-manager-cicd-1.0.0.jar
+          if-no-files-found: error
+          retention-days: 7
+
+  # ==================================================
+  # Необязательное задание Docker
+  # ==================================================
+  docker-build-smoke-test:
+    # Запускается только при ручном запуске
+    # с установленным флажком run_docker = true.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_docker }}
+    name: Build and smoke-test Linux image
+    needs: verify
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Download executable JAR
+        uses: actions/download-artifact@v7
+        with:
+          name: task-manager-jar
+          path: target
+
+      - name: Build Docker image
+        run: docker build -t task-manager-cicd:ci .
+
+      - name: Run container and smoke test
+        run: |
+          docker run -d --name task-manager -p 8080:8080 task-manager-cicd:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/api/tasks; then
+              echo "Application is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Application did not become ready"
+          docker logs task-manager
+          exit 1
+
+      - name: Stop container
+        if: always()
+        run: |
+          docker stop task-manager || true
+          docker rm task-manager || true
