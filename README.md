@@ -152,21 +152,25 @@ curl http://localhost:8080/api/tasks
 
 ```text
 === Stage timing summary ===
-Checkout: 1234 ms
-Toolchain: 2100 ms
-Build and Verify: 45000 ms
-Quality Gate (JaCoCo): 1500 ms
-Generate Reports: 8000 ms
+Stage timing summary
+Total: 57834 ms
+Slowest stage: Build and Verify (45000 ms, 77.8%)
+Checkout: 1234 ms (2.1%)
+Toolchain: 2100 ms (3.6%)
+Build and Verify: 45000 ms (77.8%)
+Quality Gate (JaCoCo): 1500 ms (2.6%)
+Generate Reports: 8000 ms (13.8%)
 ```
 
 4. сводка сохраняется в артефакты:
 
-- `stage-timings.txt` — человекочитаемый отчёт;
-- `stage-timings.csv` — таблица `stage,duration_ms` для анализа.
+- `stage-timings.txt` — человекочитаемый отчёт с итоговым временем и самым
+  длительным этапом;
+- `stage-timings.csv` — таблица `stage,duration_ms,percent` для анализа.
 
 Файлы доступны на странице сборки в разделе **Artifacts** даже при неуспешной
-сборке. По CSV удобно сравнивать несколько запусков и делать вывод о том,
-какой этап самый затратный.
+сборке. По CSV удобно сравнивать несколько запусков, строить диаграммы и делать
+вывод о том, какой этап самый затратный и какую долю он занимает.
 
 ### Локальная отладка quality gate (задание части 2)
 

@@ -148,19 +148,47 @@ pipeline {
     post {
         always {
             script {
+                // Учитываем только этапы, которые действительно выполнялись.
+                // При падении сборки часть stage пропускается — это нормально.
                 def completed = stageTimings.findAll { _, timing -> timing.duration != null }
 
-                def textLines = completed
-                        .collect { name, timing -> "${name}: ${timing.duration} ms" }
-                        .join('\n')
-                echo "=== Stage timing summary ===\n${textLines}"
+                long totalDuration = 0L
+                completed.each { _, timing -> totalDuration += timing.duration }
 
-                writeFile file: 'stage-timings.txt',
-                          text: "Stage timing summary\n${textLines}\n"
-
-                def csvLines = ['stage,duration_ms']
+                // Поиск самого длительного этапа для вывода в сводку.
+                String slowestName = null
+                long slowestDuration = -1L
                 completed.each { name, timing ->
-                    csvLines << "${name},${timing.duration}"
+                    if (timing.duration > slowestDuration) {
+                        slowestDuration = timing.duration
+                        slowestName = name
+                    }
+                }
+
+                def percentOf = { long duration ->
+                    totalDuration > 0
+                            ? Math.round(1000.0 * duration / totalDuration) / 10.0
+                            : 0.0
+                }
+
+                def textLines = completed
+                        .collect { name, timing ->
+                            "${name}: ${timing.duration} ms (${percentOf(timing.duration)}%)"
+                        }
+                        .join('\n')
+
+                def slowestLine = slowestName != null
+                        ? "Slowest stage: ${slowestName} (${slowestDuration} ms, ${percentOf(slowestDuration)}%)"
+                        : 'Slowest stage: n/a'
+
+                def summary = "Stage timing summary\nTotal: ${totalDuration} ms\n${slowestLine}\n${textLines}"
+                echo "=== Stage timing summary ===\n${summary}"
+
+                writeFile file: 'stage-timings.txt', text: summary + '\n'
+
+                def csvLines = ['stage,duration_ms,percent']
+                completed.each { name, timing ->
+                    csvLines << "${name},${timing.duration},${percentOf(timing.duration)}"
                 }
                 writeFile file: 'stage-timings.csv',
                           text: csvLines.join('\n') + '\n'
