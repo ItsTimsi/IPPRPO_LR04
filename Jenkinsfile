@@ -163,10 +163,14 @@ pipeline {
                     }
                 }
 
-                def percentOf = { long duration ->
-                    totalDuration > 0
-                            ? Math.round(1000.0 * duration / totalDuration) / 10.0
-                            : 0.0
+                def percentOf = { duration ->
+                    if (totalDuration <= 0L) {
+                        return 0.0d
+                    }
+                    // Десятые доли процента считаем в целых числах:
+                    // Math.round(BigDecimal) запрещён sandbox-политикой Jenkins.
+                    long tenths = (duration * 1000L + totalDuration / 2) / totalDuration
+                    return tenths / 10.0d
                 }
 
                 def textLines = completed
