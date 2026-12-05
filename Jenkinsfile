@@ -146,59 +146,108 @@ pipeline {
     post {
         always {
             script {
-                // Учитываем только этапы, которые действительно выполнялись.
-                // При падении сборки часть stage пропускается — это нормально.
-                def completed = stageTimings.findAll { _, timing -> timing.duration != null }
+                try {
+                    // Учитываем только этапы, которые действительно выполнялись.
+                    // При падении сборки часть stage пропускается — это нормально.
+                    def completed = stageTimings.findAll { _, timing -> timing.duration != null }
 
-                long totalDuration = 0L
-                completed.each { _, timing -> totalDuration += timing.duration }
+                    long totalDuration = 0L
+                    completed.each { _, timing -> totalDuration += timing.duration }
 
-                // Поиск самого длительного этапа для вывода в сводку.
-                String slowestName = null
-                long slowestDuration = -1L
-                completed.each { name, timing ->
-                    if (timing.duration > slowestDuration) {
-                        slowestDuration = timing.duration
-                        slowestName = name
-                    }
-                }
-
-                def percentOf = { duration ->
-                    if (totalDuration <= 0L) {
-                        return 0.0d
-                    }
-                    // Десятые доли процента считаем в целых числах:
-                    // Math.round(BigDecimal) запрещён sandbox-политикой Jenkins.
-                    long tenths = (duration * 1000L + totalDuration / 2) / totalDuration
-                    return tenths / 10.0d
-                }
-
-                def textLines = completed
-                        .collect { name, timing ->
-                            "${name}: ${timing.duration} ms (${percentOf(timing.duration)}%)"
+                    // Поиск самого длительного этапа для вывода в сводку.
+                    String slowestName = null
+                    long slowestDuration = -1L
+                    completed.each { name, timing ->
+                        if (timing.duration > slowestDuration) {
+                            slowestDuration = timing.duration
+                            slowestName = name
                         }
-                        .join('\n')
+                    }
 
-                def slowestLine = slowestName != null
-                        ? "Slowest stage: ${slowestName} (${slowestDuration} ms, ${percentOf(slowestDuration)}%)"
-                        : 'Slowest stage: n/a'
+                    def percentOf = { duration ->
+                        if (totalDuration <= 0L) {
+                            return 0.0d
+                        }
+                        // Десятые доли процента считаем в целых числах:
+                        // Math.round(BigDecimal) запрещён sandbox-политикой Jenkins.
+                        long tenths = (duration * 1000L + totalDuration / 2) / totalDuration
+                        return tenths / 10.0d
+                    }
 
-                def summary = "Stage timing summary\nTotal: ${totalDuration} ms\n${slowestLine}\n${textLines}"
-                echo "=== Stage timing summary ===\n${summary}"
+                    def textLines = completed
+                            .collect { name, timing ->
+                                "${name}: ${timing.duration} ms (${percentOf(timing.duration)}%)"
+                            }
+                            .join('\n')
 
-                writeFile file: 'stage-timings.txt', text: summary + '\n'
+                    def slowestLine = slowestName != null
+                            ? "Slowest stage: ${slowestName} (${slowestDuration} ms, ${percentOf(slowestDuration)}%)"
+                            : 'Slowest stage: n/a'
 
-                def csvLines = ['stage,duration_ms,percent']
-                completed.each { name, timing ->
-                    csvLines << "${name},${timing.duration},${percentOf(timing.duration)}"
+                    def summary = "Stage timing summary\nTotal: ${totalDuration} ms\n${slowestLine}\n${textLines}"
+                    echo "=== Stage timing summary ===\n${summary}"
+
+                    writeFile file: 'stage-timings.txt', text: summary + '\n'
+
+                    def csvLines = ['stage,duration_ms,percent']
+                    completed.each { name, timing ->
+                        csvLines << "${name},${timing.duration},${percentOf(timing.duration)}"
+                    }
+                    writeFile file: 'stage-timings.csv',
+                              text: csvLines.join('\n') + '\n'
+                } catch (InterruptedException e) {
+                    // Прерывание сборки (Abort) нельзя проглатывать.
+                    throw e
+                } catch (Exception e) {
+                    // Ошибка аналитики не должна блокировать публикацию отчётов.
+                    echo "Stage timing analysis failed: ${e.message}"
                 }
-                writeFile file: 'stage-timings.csv',
-                          text: csvLines.join('\n') + '\n'
             }
 
             // Публикация результатов модульных и интеграционных тестов
             junit allowEmptyResults: true,
                   testResults: 'target/surefire-reports/TEST-*.xml,target/failsafe-reports/TEST-*.xml'
+
+            // Ссылки на HTML-отчёты в боковой панели сборки.
+            // Требуется плагин HTML Publisher; если его нет — сборка не падает.
+            script {
+                try {
+                    publishHTML(target: [
+                            allowMissing         : true,
+                            alwaysLinkToLastBuild: true,
+                            keepAll              : true,
+                            reportDir            : 'target/site',
+                            reportFiles          : 'surefire-report.html',
+                            reportName           : 'Surefire Report'
+                    ])
+                    publishHTML(target: [
+                            allowMissing         : true,
+                            alwaysLinkToLastBuild: true,
+                            keepAll              : true,
+                            reportDir            : 'target/site/jacoco',
+                            reportFiles          : 'index.html',
+                            reportName           : 'JaCoCo Coverage Report'
+                    ])
+                } catch (InterruptedException e) {
+                    throw e
+                } catch (Exception e) {
+                    echo "HTML Publisher недоступен или отчёт не найден: ${e.message}"
+                }
+            }
+
+            // Покрытие и тренд в интерфейсе Jenkins.
+            // Требуется плагин JaCoCo; при его отсутствии сборка продолжается.
+            script {
+                try {
+                    jacoco execPattern   : 'target/jacoco.exec',
+                           classPattern  : 'target/classes',
+                           sourcePattern : 'src/main/java'
+                } catch (InterruptedException e) {
+                    throw e
+                } catch (Exception e) {
+                    echo "Плагин JaCoCo недоступен или данные покрытия не найдены: ${e.message}"
+                }
+            }
 
             // Отчёты и зафиксированное время этапов сохраняются даже при ошибке
             archiveArtifacts artifacts: 'target/surefire-reports/**,target/failsafe-reports/**,target/site/**,stage-timings.txt,stage-timings.csv',

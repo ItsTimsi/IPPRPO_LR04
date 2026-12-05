@@ -101,17 +101,17 @@ curl http://localhost:8080/api/tasks
 ### Что нужно подготовить в Jenkins
 
 1. Установленные плагины: **Pipeline**, **Git**, **JUnit**, **HTML Publisher**,
-   **Timestamper** (для `timestamps()`).
+   **JaCoCo**, **Timestamper** (для `timestamps()`).
 2. Инструменты в **Manage Jenkins → Tools**:
-   - JDK 21 с именем `jdk21`;
+   - JDK с именем `jdk25` (в текущем `Jenkinsfile`) или `jdk21`, если используете
+     окружение методички;
    - Maven с именем `maven3`.
-3. Windows-агент с меткой `windows-java21-agent` (или замените в `Jenkinsfile`
-   блок `agent { label 'windows-java21-agent' }` на `agent any`).
+3. Агент выполнения. В текущем `Jenkinsfile` стоит `agent any`; для строгого
+   соответствия методичке замените на `agent { label 'windows-java21-agent' }`.
 4. Репозиторий с проектом, доступный Jenkins по Git.
 
-> Если в вашем Jenkins JDK-инструмент называется иначе (например, `jdk25`),
-> замените `jdk 'jdk21'` на фактическое имя. Проект всё равно компилируется
-> с `--release 21`, но для полного соответствия методичке лучше использовать JDK 21.
+> Проект компилируется с `--release 21`, поэтому подходит и JDK 21, и JDK 25.
+> Если имя JDK-инструмента другое, замените `jdk 'jdk25'` на фактическое.
 
 ### Создание задания
 
@@ -139,8 +139,35 @@ curl http://localhost:8080/api/tasks
 | Quality Gate (JaCoCo) | `mvn -B -ntp jacoco:check` — порог 60% строк |
 | Generate Reports | HTML-отчёты Surefire и JaCoCo |
 
-В блоке `post` публикуются результаты JUnit, архивируются отчёты и JAR,
-а также сохраняются файлы с временем этапов.
+В блоке `post` публикуются результаты JUnit, HTML-отчёты Surefire и JaCoCo
+(ссылки в боковой панели), покрытие для плагина JaCoCo, а также архивируются
+отчёты, JAR и файлы с временем этапов.
+
+### Отчёты в боковой панели Jenkins
+
+После успешной сборки в левой панели появляются:
+
+| Ссылка | Что показывает | Откуда |
+|---|---|---|
+| **Test Result** | число и статус тестов, история | шаг `junit` |
+| **Surefire Report** | HTML-отчёт модульных тестов | `publishHTML` + HTML Publisher |
+| **JaCoCo Coverage Report** | HTML-отчёт покрытия | `publishHTML` + HTML Publisher |
+| **Coverage Report** | покрытие и график тренда | шаг `jacoco` + плагин JaCoCo |
+| **Build Artifacts** | XML/HTML-отчёты и JAR | `archiveArtifacts` |
+
+Шаги `publishHTML` и `jacoco` обёрнуты в `try/catch`: если соответствующий
+плагин не установлен, сборка не падает, а в Console Output появляется
+поясняющее сообщение. Для гарантированного появления ссылок установите
+**HTML Publisher** и **JaCoCo** через Manage Jenkins → Plugins.
+
+Если HTML-отчёт открывается, но выглядит пустым или без стилей, причина —
+Jenkins Content Security Policy. Не отключайте защиту целиком; в Script Console
+можно разрешить только inline-стили:
+
+```groovy
+System.setProperty("hudson.model.DirectoryBrowserSupport.CSP",
+    "sandbox; default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'")
+```
 
 ### Индивидуальное задание № 14 (часть 1): время этапов
 
@@ -357,8 +384,9 @@ Jenkins покажет предупреждение/ошибку архивир�
 
 | Проблема | Решение |
 |---|---|
-| `No such tool named jdk21` | Создайте JDK 21 в Manage Jenkins → Tools или замените `jdk 'jdk21'` на фактическое имя |
+| `No such tool named jdk25` | Создайте JDK в Manage Jenkins → Tools или замените `jdk 'jdk25'` на фактическое имя |
 | Pipeline ждёт агента | Добавьте метку `windows-java21-agent` узлу или замените `agent` на `agent any` |
+| Нет ссылок JaCoCo/Surefire в панели | Установите плагины **HTML Publisher** и **JaCoCo**; при их отсутствии отчёты доступны в **Build Artifacts** |
 | `checkout scm` не работает | Задание должно быть **Pipeline script from SCM**; для inline-скрипта используйте явный `git` step |
 | Нет доступа к приватному репозиторию | Добавьте Credentials в Jenkins и выберите их в SCM |
 | `mvn` не найден в Jenkins | Настройте Maven tool `maven3` или добавьте Maven в PATH службы Jenkins |
