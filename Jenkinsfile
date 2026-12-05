@@ -18,9 +18,7 @@ pipeline {
      * с меткой windows-java21-agent. Если агент ещё не настроен,
      * замените блок на: agent any
      */
-    agent {
-        label 'windows-java21-agent'
-    }
+    agent any
 
     tools {
         maven 'maven3'
